@@ -42,6 +42,7 @@
               {{ static_web_server_container_network }}
           register: static_web_server_network_deletion_result
           changed_when: static_web_server_container_network in static_web_server_network_deletion_result.stdout
+          failed_when: static_web_server_network_deletion_result.rc != 0 and 'not found' not in static_web_server_network_deletion_result.stderr
 
     - name: Ensure Static Web Server path does not exist
       ansible.builtin.file:
