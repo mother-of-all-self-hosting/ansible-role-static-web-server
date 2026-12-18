@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 Suguru Hirahara
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Run the default scenario's Static Web Server verification before making changes
+  ansible.builtin.import_playbook: ../default/verify.yml
+
+# A container's configuration (environment variables, labels, etc.) is frozen at creation time.
+#
+# This scenario emulates a run which changed Static Web Server's configuration,
+# but did not get to restart the service (e.g. because it failed midway).
+#
+# It then verifies that:
+# - subsequent runs still consider a restart necessary, even though the configuration files no longer change
+# - running in check mode works and does not restart anything
+# - once the service manager restarts the service, the container is no longer considered stale
+- name: Verify Static Web Server recovers from a stale container
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Retrieve the original Static Web Server container ID
+      ansible.builtin.command:
+        cmd: docker inspect --type=container --format={{ '{{' }}.Id{{ '}}' }} static-web-server
+      register: static_web_server_original_container_id
+      changed_when: false
+
+    - name: Change the Static Web Server configuration
+      ansible.builtin.set_fact:
+        static_web_server_environment_variables_tz: Europe/Sofia
+
+    - name: Apply the changed configuration without restarting Static Web Server
+      ansible.builtin.include_role:
+        name: "{{ role_name }}"
+        public: true
+      loop:
+        - com.devture.ansible.role.playbook_help
+        - com.devture.ansible.role.systemd_docker_base
+      loop_control:
+        loop_var: role_name
+
+    - name: Install Static Web Server with the changed configuration
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+
+    - name: Assert that a Static Web Server restart is considered necessary
+      ansible.builtin.assert:
+        that: static_web_server_restart_necessary | bool
+        fail_msg: "A Static Web Server restart is not considered necessary, even though its configuration changed"
+
+    - name: Install Static Web Server again, without any configuration changes
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+
+    - name: Assert that a Static Web Server restart is still considered necessary
+      ansible.builtin.assert:
+        that:
+          - static_web_server_restart_necessary | bool
+          - static_web_server_container_stale | bool
+        fail_msg: >-
+          A Static Web Server restart is no longer considered necessary,
+          even though the running container was created from an older configuration
+
+    - name: Install Static Web Server again, in check mode
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+        apply:
+          check_mode: true
+
+    - name: Assert that a Static Web Server restart is still considered necessary in check mode
+      ansible.builtin.assert:
+        that:
+          - static_web_server_restart_necessary | bool
+          - static_web_server_container_stale | bool
+        fail_msg: "A Static Web Server restart is not considered necessary in check mode, even though the running container is stale"
+
+    - name: Assert that the original Static Web Server container is still running
+      ansible.builtin.command:
+        cmd: docker inspect --type=container --format={{ '{{' }}.Id{{ '}}' }} static-web-server
+      register: static_web_server_container_id
+      changed_when: false
+      failed_when: static_web_server_container_id.stdout != static_web_server_original_container_id.stdout
+
+    # Emulates the service manager, which restarts services that are considered to need a restart.
+    - name: Restart Static Web Server, because a restart is considered necessary
+      ansible.builtin.systemd_service:
+        name: static-web-server.service
+        state: restarted
+        daemon_reload: true
+      when: static_web_server_restart_necessary | bool
+
+    - name: Retrieve the new Static Web Server container ID
+      ansible.builtin.command:
+        cmd: docker inspect --type=container --format={{ '{{' }}.Id{{ '}}' }} static-web-server
+      register: static_web_server_new_container_id
+      changed_when: false
+
+    - name: Assert that Static Web Server was restarted
+      ansible.builtin.assert:
+        that: static_web_server_new_container_id.stdout != static_web_server_original_container_id.stdout
+        fail_msg: "The Static Web Server container was not recreated"
+
+    - name: Install Static Web Server again, after the restart
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+
+    - name: Assert that a Static Web Server restart is no longer considered necessary
+      ansible.builtin.assert:
+        that:
+          - not static_web_server_container_stale | bool
+          - not static_web_server_restart_necessary | bool
+        fail_msg: "A Static Web Server restart is considered necessary, even though the running container is up to date"
+
+- name: Run the default scenario's Static Web Server verification after the restart
+  ansible.builtin.import_playbook: ../default/verify.yml

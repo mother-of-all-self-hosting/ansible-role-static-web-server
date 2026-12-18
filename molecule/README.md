@@ -45,11 +45,15 @@ pip3 install -r ./molecule/requirements.txt
 
 ## Scenarios
 
-Currently there is one testing scenario available. Testing whether the service is actually usable is out of scope; it is the responsibility of the upstream developers, not ours.
+Currently these testing scenarios are available. Testing whether the service is actually usable is out of scope; it is the responsibility of the upstream developers, not ours.
 
 ### `default`
 
 Tests a standard Static Web Server installation.
+
+### `default-stale-container`
+
+Tests that Static Web Server is still considered to need a restart when its configuration changed, but the service was not restarted afterwards (e.g. because a previous run failed midway).
 
 ## Running
 
